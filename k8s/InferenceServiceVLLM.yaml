@@ -14,7 +14,7 @@ spec:
       args:
         - --enable_docs_url=True
         - --model_name=gemma2
-        - --model_id=google/gemma-2-2b
+        - --model_id=google/gemma-1.1-2b-it
       env:
       - name: HF_TOKEN
         valueFrom:
