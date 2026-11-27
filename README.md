@@ -65,8 +65,8 @@ The deployment flow is:
 
 | Path | Purpose |
 |---|---|
-| [`k8s/InferenceService.yaml`](k8s/InferenceService.yaml) | Defines the Hugging Face model server and CPU requirements. |
-| [`k8s/InferenceServiceVLLM.yaml`](k8s/InferenceService.yaml) | Defines the Hugging Face model server and GPU requirements. |
+| [`k8s/InferenceService.yaml`](k8s/InferenceService.yaml) | CPU manifest (`--backend=huggingface`), the one the workflow deploys. Works on trial accounts without GPU quota. |
+| [`k8s/InferenceServiceVLLM.yaml`](k8s/InferenceServiceVLLM.yaml) | GPU manifest (NVIDIA L4, vLLM runtime) for accounts with GPU quota. |
 | [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) | Authenticates to GCP and deploys the namespace, secret, and `InferenceService` from the `main` branch. |
 | [`README.md`](README.md) | Project documentation and operational guide. |
 
