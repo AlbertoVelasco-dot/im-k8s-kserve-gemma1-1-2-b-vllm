@@ -16,7 +16,7 @@ This repository demonstrates how to deploy a production-oriented generative AI i
 
 The deployed model is `gemma-1.1-2b-it`, served by vLLM through KServe. The example requests one NVIDIA L4 GPU in GKE Autopilot and exposes Swagger UI and OpenAI-compatible endpoints.
 
-Deployed by Alberto Velasco Rodríguez on a GKE Autopilot cluster without GPU, using the CPU manifest (`--backend=huggingface`).
+Deployed by Alberto Velasco Rodríguez on a GKE Autopilot cluster (us-central1) without GPU, using the CPU manifest (`--backend=huggingface`).
 
 ## Learning objectives
 
