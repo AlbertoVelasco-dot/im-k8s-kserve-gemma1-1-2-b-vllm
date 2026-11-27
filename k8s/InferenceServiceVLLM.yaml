@@ -5,29 +5,28 @@ metadata:
   namespace: kserve-test
 spec:
   predictor:
+    nodeSelector:
+      cloud.google.com/gke-accelerator: nvidia-l4
+      cloud.google.com/gke-accelerator-count: "1"
     model:
       modelFormat:
         name: huggingface
       args:
+        - --enable_docs_url=True
         - --model_name=gemma2
-        - --model_id=google/gemma-1.1-2b-it
-        - --backend=huggingface
-        - --dtype=bfloat16
+        - --model_id=google/gemma-2-2b
       env:
-        - name: HF_HOME
-          value: /tmp/hf_cache
-        - name: HF_TOKEN
-          valueFrom:
-            secretKeyRef:
-              name: hf-secret
-              key: hf_api_token
-              optional: false
+      - name: HF_TOKEN
+        valueFrom:
+          secretKeyRef:
+            name: hf-secret
+            key: hf_api_token
       resources:
-        requests:
-          cpu: "4"
-          memory: "16Gi"
-          ephemeral-storage: "8Gi"
         limits:
-          cpu: "4"
-          memory: "16Gi"
-          ephemeral-storage: "8Gi"
+          cpu: "6"
+          memory: 24Gi
+          nvidia.com/gpu: "1"
+        requests:
+          cpu: "6"
+          memory: 24Gi
+          nvidia.com/gpu: "1"
