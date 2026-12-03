@@ -9,6 +9,93 @@
 
 This project is licensed under the MIT License. See the [MIT License](https://opensource.org/licenses/MIT).
 
+# Final project: our fine-tuned LLM on GKE (CPU only)
+
+Team: Sergio Jiménez Romero, Carlos Martínez Cuenca, Alberto Velasco Rodríguez.
+
+## Model
+
+- **Hugging Face:** [Alberto-cd/cropmind-qwen3-0.6b-grpo-farm](https://huggingface.co/Alberto-cd/cropmind-qwen3-0.6b-grpo-farm) (private; the cluster reads it with a read token).
+- **Training:** the CropMind team fine-tuned `Qwen/Qwen3-0.6B` with a LoRA adapter (r=16, alpha=32, all attention and MLP projections) using GRPO (TRL) on Spanish agronomy calculations such as crop water deficit (ET0 × Kc × days − rain). The rewards scored the `<think>…</think><answer>…</answer>` format, the numeric answer and domain wording. The adapter (`cropmind/crops-grpo-w1`) was merged into the base with `merge_and_unload()` by [scripts/merge_and_push.py](scripts/merge_and_push.py) and published with its tokenizer, since KServe's huggingface backend needs full weights.
+- **Effect of the fine-tuning** (6 water-deficit questions, same system prompt, greedy decoding on a laptop CPU): the base model kept the trained format 0/6 times, the fine-tuned model 6/6 (for example `<answer>26.34 mm</answer>`). Both got 5/6 numbers right; the fine-tuned model's miss was not clamping a negative deficit to 0.
+
+## Files
+
+- [k8s/InferenceService.yaml](k8s/InferenceService.yaml): CPU-only predictor (`--backend=huggingface`, `--dtype=float32`, `--max_model_len=2048`, 4 CPU / 8Gi, startup, readiness and liveness probes).
+- [k8s/Secret.yaml](k8s/Secret.yaml): `hf-secret` with a placeholder; CI creates the real one from the `HF_TOKEN` repository secret.
+- [scripts/install_kserve_stack.sh](scripts/install_kserve_stack.sh): Knative 1.21.1, Istio 1.27.1, Cert-Manager v1.17.0 and KServe v0.21.0 on GKE Autopilot.
+- [scripts/test_endpoint.py](scripts/test_endpoint.py): OpenAI-compatible chat request with the training prompt; prints the answer, latency and tokens/s.
+
+## Deployment evidence
+
+GKE Autopilot cluster in `us-central1`, KServe v0.21.0, deployed by the `Deploy to GKE` workflow on push to `main`.
+
+```text
+$ kubectl get isvc -n kserve-test
+NAME             URL                                                        READY   LATESTREADYREVISION
+cropmind-qwen3   http://cropmind-qwen3.kserve-test.34.71.108.143.sslip.io   True    cropmind-qwen3-predictor-00002
+
+$ kubectl top pod -n kserve-test --containers        # idle
+POD                                                          NAME               CPU(cores)   MEMORY(bytes)
+cropmind-qwen3-predictor-00002-deployment-5d49949c46-w2v56   kserve-container   3m           2903Mi
+cropmind-qwen3-predictor-00002-deployment-5d49949c46-w2v56   queue-proxy        1m           7Mi
+
+$ kubectl top pod -n kserve-test --containers        # during inference
+cropmind-qwen3-predictor-00002-deployment-5d49949c46-w2v56   kserve-container   3100m        3072Mi
+cropmind-qwen3-predictor-00002-deployment-5d49949c46-w2v56   queue-proxy        1m           7Mi
+```
+
+A Cloud Monitoring dashboard (container CPU, RAM and their use of the limits) showed about 0.2–0.3 cores at idle and 3.5–3.7 cores (88 % of the limit) while generating, with RAM flat at about 3 GB (37 % of the limit).
+
+## Inference evidence
+
+`python3 scripts/test_endpoint.py --url http://cropmind-qwen3.kserve-test.34.71.108.143.sslip.io` sends the training system prompt and this question to `/openai/v1/chat/completions`:
+
+> Un cultivo de trigo tiene una evapotranspiración de referencia ET0 de 4.2 mm/día y un coeficiente de cultivo Kc de 1.1. En 7 días caen 6.0 mm de lluvia. [...] ¿Cuántos mm de déficit hay?
+
+```text
+<think>
+1.  **Identificar las variables:**
+    *   ET0 (Evapotranspiración de referencia) = 4.2 mm/día
+    *   Kc (Coeficiente de cultivo) = 1.1
+    *   Días = 7 días
+    *   Lluvia = 6.0 mm
+2.  **Calcular la demanda del cultivo (ET0 × Kc × días):**
+    *   4.2 * 1.1 = 4.62
+    *   4.62 * 7 = 32.34 mm
+3.  **Calcular el déficit hídrico:**
+    *   Deficit = 32.34 mm - 6.0 mm = 26.34 mm
+4.  **Verificar los pasos:** [...]
+</think>
+
+<answer>26.34 mm</answer>
+
+Latency: 60.48 s
+Tokens: prompt=194 completion=355
+Throughput: 5.87 tokens/s
+```
+
+All four requests returned the trained `<think>`/`<answer>` structure and the correct 26.34 mm, in 47–60 s at 5.84–5.96 tokens/s.
+
+## Technical analysis
+
+- `--dtype=float32`: the safe choice on CPU, where `float16` fails (`addmm_impl_cpu_` not implemented for `Half`) and `bfloat16` depends on the node's CPU. A 0.6B model in float32 is only about 2.4 GB, so the extra memory does not matter.
+- `--max_model_len=2048`: our prompts are about 200 tokens and the answers 300–360, so 2048 leaves room for longer questions while capping the memory of a long context.
+- 4 CPU / 8Gi: idle RAM was 2.9 GiB and stayed at 3.0 GiB while generating, 37 % of the limit, so there is no OOM risk. We used 8Gi rather than the guide's 12–16Gi because those figures are for a ~2B model. Generation is CPU-bound: it used 3.1–3.7 of the 4 cores.
+- Probes: the server only listens once the model is loaded. The startup probe allows 20 minutes; the real start took about 47 s to download and load the weights, after the image pull on a new node.
+- Latency: 5.9 tokens/s gives about 50–60 s per answer, because the model reasons in `<think>` for about 300 tokens before the 10-token `<answer>`. Time scales with the reasoning length. Decoding is serial and limited by memory bandwidth and CPU, so it would need a GPU, a quantized model (int8) or a shorter reasoning budget to become interactive.
+- The answers vary slightly between identical requests despite `temperature: 0`, because the server falls back to the sampling defaults in Qwen3's `generation_config.json`.
+
+## Problems found and fixes
+
+- KServe v0.14 (Practice 4) ships transformers 4.43, which cannot load Qwen3, so we moved to v0.21.0. On Autopilot that needed four fixes in [scripts/install_kserve_stack.sh](scripts/install_kserve_stack.sh): create the `kserve` namespace, skip the GKE-owned InferencePool CRD, skip two node-agent DaemonSets Autopilot rejects, and tolerate an upstream webhook error in an unused LLMInferenceServiceConfig.
+- `CrashLoopBackOff` with exit code 139: `hf_xet` (Hugging Face's Rust download client) segfaulted while seeding its TLS RNG. `HF_HUB_DISABLE_XET=1` makes the download use plain HTTPS.
+- `Pending` with `GCE quota exceeded`: the free trial allows 16 vCPUs in all regions and the crashing first revision still held its node. Deleting that revision freed the node for the new one.
+
+
+---
+
+The rest of this README is the reference documentation of the base repository (Gemma on GPU with vLLM).
 
 # Deploying Gemma 2 on GKE Autopilot with KServe and vLLM
 
