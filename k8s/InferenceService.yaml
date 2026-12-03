@@ -1,18 +1,25 @@
 apiVersion: serving.kserve.io/v1beta1
 kind: InferenceService
 metadata:
-  name: huggingface-gemma2
+  name: cropmind-qwen3
   namespace: kserve-test
+  annotations:
+    # Pulling the image, downloading the weights and loading them on CPU can take
+    # longer than Knative's default 10 min deadline on a freshly provisioned node.
+    serving.knative.dev/progress-deadline: "1800s"
 spec:
   predictor:
+    minReplicas: 1
+    maxReplicas: 1
     model:
       modelFormat:
         name: huggingface
       args:
-        - --model_name=gemma2
-        - --model_id=google/gemma-1.1-2b-it
+        - --model_name=cropmind
+        - --model_id=Alberto-cd/cropmind-qwen3-0.6b-grpo-farm
         - --backend=huggingface
-        - --dtype=bfloat16
+        - --dtype=float32
+        - --max_model_len=2048
       env:
         - name: HF_HOME
           value: /tmp/hf_cache
@@ -25,9 +32,32 @@ spec:
       resources:
         requests:
           cpu: "4"
-          memory: "16Gi"
+          memory: "8Gi"
           ephemeral-storage: "8Gi"
         limits:
           cpu: "4"
-          memory: "16Gi"
+          memory: "8Gi"
           ephemeral-storage: "8Gi"
+      # The server only listens once the model is loaded, so these endpoints answer
+      # only after download + load. Startup allows up to 20 min before restarting.
+      startupProbe:
+        httpGet:
+          path: /v2/health/live
+          port: 8080
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 120
+      readinessProbe:
+        httpGet:
+          path: /v2/health/ready
+          port: 8080
+        periodSeconds: 10
+        timeoutSeconds: 5
+        failureThreshold: 3
+      livenessProbe:
+        httpGet:
+          path: /v2/health/live
+          port: 8080
+        periodSeconds: 30
+        timeoutSeconds: 10
+        failureThreshold: 5
