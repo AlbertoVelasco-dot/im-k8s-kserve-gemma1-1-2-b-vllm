@@ -23,6 +23,10 @@ spec:
       env:
         - name: HF_HOME
           value: /tmp/hf_cache
+        # hf_xet (the Rust Xet download client) segfaults on GKE Autopilot nodes while
+        # seeding its TLS RNG (aws-lc jitter entropy); plain HTTPS downloads work.
+        - name: HF_HUB_DISABLE_XET
+          value: "1"
         - name: HF_TOKEN
           valueFrom:
             secretKeyRef:
